@@ -77,6 +77,8 @@ export const env = {
     adminName: requireEnv("ADMIN_NAME"),
     adminEmail: requireEnv("ADMIN_EMAIL"),
     adminPassword: requireEnv("ADMIN_PASSWORD"),
+    googleClientId: optionalEnv("GOOGLE_CLIENT_ID"),
+    googleClientSecret: optionalEnv("GOOGLE_CLIENT_SECRET"),
   },
 
   simulator: {

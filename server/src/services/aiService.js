@@ -1,8 +1,8 @@
 import { Ball, Match } from "../models/index.js";
 import { AppError } from "../utils/appError.js";
-import { generateLlmText, isLlmConfigured } from "./llmClient.js";
+import { generateLlmText, isLlmConfigured, parseLlmJson } from "./llmClient.js";
 import { calculateRunRate, formatOvers } from "./scorecardService.js";
-import { broadcastCommentary } from "./wsHub.js";
+import { broadcastCommentary, broadcastInningsSummary } from "./wsHub.js";
 
 /**
  * M6(a): Builds a single line of grounded commentary using ONLY the given ball fields.
@@ -395,4 +395,126 @@ export async function answerMatchQuestion(matchId, question) {
 
   // Default strict refusal — never guess or fabricate stats
   return { answer: REFUSAL_MESSAGE, grounded: false };
+}
+
+/**
+ * G2: Builds a grounded 3-highlight innings summary from stored ball records ONLY.
+ */
+export function buildGroundedInningsSummary(balls, matchInfo) {
+  if (!balls || balls.length === 0) {
+    return null;
+  }
+
+  const last = balls[balls.length - 1];
+  const totalRuns = last.totalRuns ?? 0;
+  const totalWickets = last.totalWickets ?? 0;
+  const legalBalls = last.legalBalls ?? 0;
+  const overs = formatOvers(legalBalls);
+  const runRate = calculateRunRate(totalRuns, legalBalls);
+
+  const batters = new Map();
+  const bowlers = new Map();
+  let fours = 0;
+  let sixes = 0;
+  let extras = 0;
+
+  for (const b of balls) {
+    if (!batters.has(b.batter)) {
+      batters.set(b.batter, { name: b.batter, runs: 0, balls: 0, fours: 0, sixes: 0 });
+    }
+    const bt = batters.get(b.batter);
+    bt.runs += b.runs || 0;
+    if (b.extraType !== "wide") bt.balls += 1;
+    if (b.runs === 4) {
+      bt.fours += 1;
+      fours += 1;
+    }
+    if (b.runs === 6) {
+      bt.sixes += 1;
+      sixes += 1;
+    }
+
+    if (!bowlers.has(b.bowler)) {
+      bowlers.set(b.bowler, { name: b.bowler, wickets: 0, runs: 0, legalBalls: 0 });
+    }
+    const bw = bowlers.get(b.bowler);
+    bw.runs +=
+      (b.runs || 0) +
+      (b.extraType === "wide" || b.extraType === "noball" ? b.extraRuns || 0 : 0);
+    if (b.isLegal) bw.legalBalls += 1;
+    if (b.isWicket) bw.wickets += 1;
+
+    extras += b.extraRuns || 0;
+  }
+
+  const topBatter = [...batters.values()].sort(
+    (a, b) => b.runs - a.runs || a.balls - b.balls
+  )[0];
+  const topBowler = [...bowlers.values()].sort(
+    (a, b) => b.wickets - a.wickets || a.runs - b.runs
+  )[0];
+
+  const h1 = `${matchInfo.battingTeam} finished innings ${matchInfo.innings} at ${totalRuns}/${totalWickets} in ${overs} overs (CRR ${runRate}).`;
+  const h2 = topBatter
+    ? `Top batter: ${topBatter.name} scored ${topBatter.runs} off ${topBatter.balls} balls (${topBatter.fours} fours, ${topBatter.sixes} sixes).`
+    : `Boundary count: ${fours} fours and ${sixes} sixes.`;
+  const h3 =
+    topBowler && topBowler.wickets > 0
+      ? `Bowling standout: ${topBowler.name} took ${topBowler.wickets}/${topBowler.runs} in ${formatOvers(topBowler.legalBalls)} overs.`
+      : `Team hitting: ${fours} fours, ${sixes} sixes, and ${extras} extras conceded.`;
+
+  return {
+    innings: matchInfo.innings,
+    battingTeam: matchInfo.battingTeam,
+    bowlingTeam: matchInfo.bowlingTeam,
+    score: `${totalRuns}/${totalWickets}`,
+    overs,
+    runRate,
+    highlights: [h1, h2, h3],
+  };
+}
+
+/**
+ * G2: Generates and broadcasts a 3-highlight AI innings summary asynchronously
+ * when an innings ends (never blocks the live feed).
+ */
+export function scheduleInningsSummary(matchId, cycle, innings, matchInfo) {
+  setImmediate(async () => {
+    try {
+      const balls = await Ball.find({ matchId, cycle, innings })
+        .sort({ seq: 1 })
+        .lean();
+
+      const summary = buildGroundedInningsSummary(balls, { ...matchInfo, innings });
+      if (!summary) return;
+
+      if (isLlmConfigured()) {
+        try {
+          const raw = await generateLlmText({
+            systemPrompt:
+              'You summarize a completed cricket innings. Return ONLY strict JSON: {"highlights": ["...", "...", "..."]} with EXACTLY 3 crisp sentences using ONLY the numbers and names in the JSON facts. Never invent any stats.',
+            userPrompt: JSON.stringify(summary),
+            temperature: 0.3,
+            maxTokens: 200,
+            jsonMode: true,
+          });
+          const parsed = parseLlmJson(raw);
+          if (
+            parsed &&
+            Array.isArray(parsed.highlights) &&
+            parsed.highlights.length === 3 &&
+            parsed.highlights.every((h) => typeof h === "string" && h.trim().length > 0)
+          ) {
+            summary.highlights = parsed.highlights.map((h) => h.trim());
+          }
+        } catch (err) {
+          console.warn(`[AI innings summary] LLM failed, using grounded fallback:`, err.message);
+        }
+      }
+
+      broadcastInningsSummary(matchId, summary);
+    } catch (err) {
+      console.error(`[AI innings summary] failed for ${matchId} inn ${innings}:`, err.message);
+    }
+  });
 }

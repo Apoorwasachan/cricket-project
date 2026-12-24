@@ -33,6 +33,7 @@ export async function requireAuth(req, res, next) {
       name: user.name,
       email: user.email,
       role: user.role,
+      avatarUrl: user.avatarUrl || "",
     };
 
     return next();

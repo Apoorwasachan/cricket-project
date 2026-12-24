@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, ShieldAlert, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Mic, MicOff, ShieldAlert, Sparkles, Volume2, VolumeX } from "lucide-react";
 import { apiRequest } from "../api/client.js";
 
 const QUICK_QUESTIONS = [
@@ -20,6 +20,25 @@ export default function AskTab({ matchId, pendingQuestion, onClearPendingQuestio
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [listening, setListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const recognitionRef = useRef(null);
+
+  const speechSupported =
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  const speakText = (text) => {
+    if (!speakReplies || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.05;
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // Ignore speech synthesis failures
+    }
+  };
 
   const askQuestion = async (rawQuestion) => {
     const q = rawQuestion.trim();
@@ -41,12 +60,58 @@ export default function AskTab({ matchId, pendingQuestion, onClearPendingQuestio
         },
         ...prev,
       ]);
+      speakText(data.answer);
       setQuestion("");
     } catch (err) {
       setError(err.message || "Could not fetch answer");
     } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop?.();
+    };
+  }, []);
+
+  const toggleVoiceInput = () => {
+    if (!speechSupported) {
+      setError("Voice input is not supported in this browser.");
+      return;
+    }
+
+    if (listening) {
+      recognitionRef.current?.stop?.();
+      setListening(false);
+      return;
+    }
+
+    setError("");
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = new SpeechRecognition();
+    recognition.lang = "en-IN";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || "";
+      if (transcript.trim()) {
+        setQuestion(transcript.trim());
+        askQuestion(transcript.trim());
+      }
+    };
+    recognition.onerror = () => {
+      setListening(false);
+      setError("Could not capture voice input. Check microphone permissions.");
+    };
+    recognition.onend = () => {
+      setListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    setListening(true);
+    recognition.start();
   };
 
   useEffect(() => {
@@ -81,10 +146,32 @@ export default function AskTab({ matchId, pendingQuestion, onClearPendingQuestio
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask about batters, bowlers, overs, run rate..."
+            placeholder={listening ? "Listening..." : "Ask about batters, bowlers, overs, run rate..."}
             aria-label="Ask a question about the match"
             maxLength={300}
           />
+          {speechSupported && (
+            <button
+              type="button"
+              className="btn-soft"
+              onClick={toggleVoiceInput}
+              disabled={loading}
+              aria-label={listening ? "Stop voice input" : "Ask by voice"}
+              title={listening ? "Stop listening" : "Ask by voice"}
+            >
+              {listening ? <MicOff size={15} /> : <Mic size={15} />}
+              <span className="hide-xs">{listening ? "Stop" : "Voice"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setSpeakReplies((prev) => !prev)}
+            aria-label={speakReplies ? "Mute voice answers" : "Read answers aloud"}
+            title={speakReplies ? "Voice reply on" : "Voice reply off"}
+          >
+            {speakReplies ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          </button>
           <button
             type="submit"
             className="btn-brand"

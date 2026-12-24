@@ -20,12 +20,12 @@ function buildWsUrl(matchId, since) {
  * Automatically tracks lastSeq and reconnects with exponential backoff
  * so a fan who loses network receives every missed ball in order.
  */
-export function useMatchSocket(matchId, { onBall, onCommentary, onChat, onLeaderboard, onMatch }) {
+export function useMatchSocket(matchId, { onBall, onCommentary, onChat, onLeaderboard, onMatch, onInningsSummary }) {
   const [connectionState, setConnectionState] = useState("connecting");
   const lastSeqRef = useRef(0);
-  const handlersRef = useRef({ onBall, onCommentary, onChat, onLeaderboard, onMatch });
+  const handlersRef = useRef({ onBall, onCommentary, onChat, onLeaderboard, onMatch, onInningsSummary });
 
-  handlersRef.current = { onBall, onCommentary, onChat, onLeaderboard, onMatch };
+  handlersRef.current = { onBall, onCommentary, onChat, onLeaderboard, onMatch, onInningsSummary };
 
   const setLastSeq = (seq) => {
     if (Number.isInteger(seq) && seq > lastSeqRef.current) {
@@ -88,6 +88,8 @@ export function useMatchSocket(matchId, { onBall, onCommentary, onChat, onLeader
             handlersRef.current.onLeaderboard?.(msg.leaderboard);
           } else if (msg.type === "match") {
             handlersRef.current.onMatch?.(msg.match);
+          } else if (msg.type === "innings_summary") {
+            handlersRef.current.onInningsSummary?.(msg.summary);
           }
         } catch {
           // Ignore malformed frames

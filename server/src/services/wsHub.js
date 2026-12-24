@@ -81,6 +81,10 @@ export function broadcastMatch(matchId, match) {
   broadcastToRoom(matchId, { type: "match", matchId, match });
 }
 
+export function broadcastInningsSummary(matchId, summary) {
+  broadcastToRoom(matchId, { type: "innings_summary", matchId, summary });
+}
+
 /**
  * Handles a new WebSocket connection at /ws?matchId=<id>&since=<seq>.
  * Guarantee: every missed ball with seq > since is sent in strict ascending

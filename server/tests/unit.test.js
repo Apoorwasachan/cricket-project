@@ -1,14 +1,46 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateRunRate, formatOvers } from "../src/services/scorecardService.js";
-import {
+
+// Ensure unit tests run cleanly even when server/.env is not present (e.g., CI or fresh clone)
+const TEST_ENV_DEFAULTS = {
+  NODE_ENV: "test",
+  PORT: "5000",
+  CORS_ORIGIN: "http://localhost:5173",
+  MONGO_URI: "mongodb://127.0.0.1:27017/krikbuzz_live_test",
+  MONGO_DB_NAME: "krikbuzz_live_test",
+  JWT_SECRET: "unit-test-secret-key",
+  JWT_EXPIRES_IN: "1d",
+  ADMIN_NAME: "Admin",
+  ADMIN_EMAIL: "admin@example.com",
+  ADMIN_PASSWORD: "AdminPassword123!",
+  AUTO_SIMULATE_DEMO: "false",
+  DEMO_MATCH_ID: "demo",
+  DEMO_BALL_INTERVAL_MS: "3000",
+  WS_PATH: "/ws",
+  WS_HEARTBEAT_MS: "25000",
+  CHAT_RATE_LIMIT_MAX: "5",
+  CHAT_RATE_LIMIT_WINDOW_MS: "10000",
+  AI_SERVICE_URL: "http://127.0.0.1:8000",
+  INTERNAL_API_KEY: "unit-test-internal-key",
+  LLM_PROVIDER: "local",
+};
+
+for (const [k, v] of Object.entries(TEST_ENV_DEFAULTS)) {
+  if (!process.env[k]) process.env[k] = v;
+}
+
+const { calculateRunRate, formatOvers } = await import("../src/services/scorecardService.js");
+const {
   calculatePredictionPoints,
   getBucketForRuns,
-} from "../src/services/predictionService.js";
-import { moderateChatMessage } from "../src/services/moderationService.js";
-import { buildGroundedCommentary } from "../src/services/aiService.js";
-import { chatRateLimiter, resetChatRateLimiter } from "../src/middleware/rateLimit.js";
-import { getLlmStatus, parseLlmJson } from "../src/services/llmClient.js";
+} = await import("../src/services/predictionService.js");
+const { moderateChatMessage } = await import("../src/services/moderationService.js");
+const {
+  buildGroundedCommentary,
+  buildGroundedInningsSummary,
+} = await import("../src/services/aiService.js");
+const { chatRateLimiter, resetChatRateLimiter } = await import("../src/middleware/rateLimit.js");
+const { getLlmStatus, parseLlmJson } = await import("../src/services/llmClient.js");
 
 test("M2: formatOvers counts legal balls only", () => {
   assert.equal(formatOvers(0), "0.0");
@@ -100,6 +132,45 @@ test("M6: buildGroundedCommentary uses only ball fields", () => {
   assert.match(line, /V\. Kohli/);
   assert.match(line, /M\. Starc/);
   assert.match(line, /4\/0/);
+});
+
+test("G2: buildGroundedInningsSummary produces 3 grounded highlights", () => {
+  const balls = [
+    {
+      batter: "V. Kohli",
+      bowler: "M. Starc",
+      runs: 6,
+      extraType: "none",
+      extraRuns: 0,
+      isLegal: true,
+      isWicket: false,
+      totalRuns: 6,
+      totalWickets: 0,
+      legalBalls: 1,
+    },
+    {
+      batter: "V. Kohli",
+      bowler: "M. Starc",
+      runs: 0,
+      extraType: "none",
+      extraRuns: 0,
+      isLegal: true,
+      isWicket: true,
+      totalRuns: 6,
+      totalWickets: 1,
+      legalBalls: 2,
+    },
+  ];
+  const summary = buildGroundedInningsSummary(balls, {
+    innings: 1,
+    battingTeam: "IND",
+    bowlingTeam: "AUS",
+  });
+  assert.equal(summary.score, "6/1");
+  assert.equal(summary.highlights.length, 3);
+  assert.match(summary.highlights[0], /6\/1/);
+  assert.match(summary.highlights[1], /V\. Kohli/);
+  assert.match(summary.highlights[2], /M\. Starc/);
 });
 
 test("LLM client: parseLlmJson strips markdown fences and getLlmStatus stays safe", () => {

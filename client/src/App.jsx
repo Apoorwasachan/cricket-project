@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  Bell,
+  BellOff,
   FileText,
   LayoutGrid,
   LogOut,
@@ -14,11 +16,12 @@ import {
   Target,
   Trophy,
   User as UserIcon,
+  WifiOff,
 } from "lucide-react";
 import { apiRequest, clearAuthSession, getStoredUser } from "./api/client.js";
 import { useMatchSocket } from "./hooks/useMatchSocket.js";
 import { computeMatchSummary, getInitials } from "./utils/matchStats.js";
-import AuthModal from "./components/AuthModal.jsx";
+import LoginPage from "./components/LoginPage.jsx";
 import HomeView from "./components/HomeView.jsx";
 import MatchHeroBanner from "./components/MatchHeroBanner.jsx";
 import ScorecardView from "./components/ScorecardView.jsx";
@@ -31,6 +34,8 @@ import SidebarRail from "./components/SidebarRail.jsx";
 
 const DEFAULT_MATCH_ID = import.meta.env.VITE_DEFAULT_MATCH_ID || "demo";
 const THEME_KEY = "krikbuzz_theme";
+const OFFLINE_CACHE_KEY = "krikbuzz_offline_scorecard_v1";
+const WICKET_ALERTS_KEY = "krikbuzz_wicket_alerts";
 
 const NAV_ITEMS = [
   { id: "home", label: "Overview", icon: LayoutGrid },
@@ -53,15 +58,22 @@ const MOBILE_BOTTOM_NAV = [
 export default function App() {
   const [matches, setMatches] = useState([]);
   const [matchId, setMatchId] = useState(DEFAULT_MATCH_ID);
-  const [activeView, setActiveView] = useState("home");
+  const [activeView, setActiveView] = useState("centre");
   const [user, setUser] = useState(() => getStoredUser());
-  const [authOpen, setAuthOpen] = useState(false);
-  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
+  const [routePath, setRoutePath] = useState(() =>
+    typeof window !== "undefined" ? window.location.pathname : "/"
+  );
+  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "dark");
   const [pendingQuestion, setPendingQuestion] = useState("");
 
   const [balls, setBalls] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
+  const [inningsSummary, setInningsSummary] = useState(null);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [wicketAlerts, setWicketAlerts] = useState(
+    () => localStorage.getItem(WICKET_ALERTS_KEY) === "true"
+  );
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -71,6 +83,26 @@ export default function App() {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoutePath(window.location.pathname);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigatePath = useCallback((path) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+    setRoutePath(path);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const openLoginPage = useCallback(() => {
+    navigatePath("/login");
+  }, [navigatePath]);
 
   const activeMatch = matches.find((m) => m.id === matchId) || null;
   const summary = useMemo(() => computeMatchSummary(balls, activeMatch), [balls, activeMatch]);
@@ -103,10 +135,30 @@ export default function App() {
         setBalls(sortedNewestFirst);
         setLeaderboard(boardData.leaderboard || []);
         setChatMessages(chatData.messages || []);
+        setOfflineMode(false);
+        try {
+          localStorage.setItem(
+            OFFLINE_CACHE_KEY,
+            JSON.stringify({ matches: list, matchId: targetId, balls: sortedNewestFirst.slice(0, 120) })
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
         return sortedNewestFirst[0]?.seq || 0;
       }
       return 0;
     } catch {
+      try {
+        const cached = JSON.parse(localStorage.getItem(OFFLINE_CACHE_KEY) || "null");
+        if (cached && Array.isArray(cached.matches) && cached.matches.length > 0) {
+          setMatches(cached.matches);
+          setBalls(cached.balls || []);
+          setOfflineMode(true);
+          return 0;
+        }
+      } catch {
+        // Ignore corrupt cache
+      }
       setError("Unable to load live match stream. Make sure the backend is running on port 5000.");
       return 0;
     } finally {
@@ -114,26 +166,55 @@ export default function App() {
     }
   }, []);
 
-  const handleBall = useCallback((ball) => {
-    setBalls((prev) => {
-      if (prev.some((b) => b.seq === ball.seq)) {
-        return prev;
-      }
-      return [ball, ...prev].sort((a, b) => b.seq - a.seq);
-    });
+  const handleBall = useCallback(
+    (ball) => {
+      setOfflineMode(false);
+      setBalls((prev) => {
+        if (prev.some((b) => b.seq === ball.seq)) {
+          return prev;
+        }
+        const next = [ball, ...prev].sort((a, b) => b.seq - a.seq);
+        try {
+          const cached = JSON.parse(localStorage.getItem(OFFLINE_CACHE_KEY) || "{}");
+          localStorage.setItem(
+            OFFLINE_CACHE_KEY,
+            JSON.stringify({ ...cached, matchId: ball.matchId, balls: next.slice(0, 120) })
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
 
-    setMatches((prev) =>
-      prev.map((m) =>
-        m.id === ball.matchId
-          ? {
-              ...m,
-              lastSeq: Math.max(m.lastSeq || 0, ball.seq),
-              scoreboard: ball.scoreboard,
-            }
-          : m
-      )
-    );
-  }, []);
+      if (
+        ball.isWicket &&
+        wicketAlerts &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        try {
+          new Notification(`WICKET! ${ball.batter} (${ball.wicketType || "out"})`, {
+            body: `${ball.bowler} strikes! Score: ${ball.scoreboard.runs}/${ball.scoreboard.wickets} (${ball.scoreboard.overs} ov)`,
+          });
+        } catch {
+          // Ignore notification errors in restricted contexts
+        }
+      }
+
+      setMatches((prev) =>
+        prev.map((m) =>
+          m.id === ball.matchId
+            ? {
+                ...m,
+                lastSeq: Math.max(m.lastSeq || 0, ball.seq),
+                scoreboard: ball.scoreboard,
+              }
+            : m
+        )
+      );
+    },
+    [wicketAlerts]
+  );
 
   const handleCommentary = useCallback(({ seq, commentary }) => {
     setBalls((prev) => prev.map((b) => (b.seq === seq ? { ...b, commentary } : b)));
@@ -156,12 +237,17 @@ export default function App() {
     setMatches((prev) => prev.map((m) => (m.id === updatedMatch.id ? updatedMatch : m)));
   }, []);
 
+  const handleInningsSummary = useCallback((summaryData) => {
+    if (summaryData) setInningsSummary(summaryData);
+  }, []);
+
   const { connectionState, setLastSeq } = useMatchSocket(matchId, {
     onBall: handleBall,
     onCommentary: handleCommentary,
     onChat: handleChat,
     onLeaderboard: handleLeaderboard,
     onMatch: handleMatch,
+    onInningsSummary: handleInningsSummary,
   });
 
   useEffect(() => {
@@ -184,6 +270,21 @@ export default function App() {
     } finally {
       setSimulating(false);
     }
+  };
+
+  const handleToggleWicketAlerts = async () => {
+    if (!wicketAlerts && typeof Notification !== "undefined" && Notification.permission === "default") {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        // Ignore permission prompt failure
+      }
+    }
+    setWicketAlerts((prev) => {
+      const next = !prev;
+      localStorage.setItem(WICKET_ALERTS_KEY, String(next));
+      return next;
+    });
   };
 
   const handleLogout = () => {
@@ -210,6 +311,21 @@ export default function App() {
     return null;
   };
 
+  if (routePath === "/login") {
+    return (
+      <LoginPage
+        match={activeMatch}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+        onBack={() => navigatePath("/")}
+        onSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          navigatePath("/");
+        }}
+      />
+    );
+  }
+
   return (
     <div className="app-layout">
       {/* Desktop Left Navigation Sidebar */}
@@ -218,7 +334,7 @@ export default function App() {
           <button
             type="button"
             className="brand-btn"
-            onClick={() => handleNavigate("home")}
+            onClick={() => handleNavigate("centre")}
           >
             <span className="brand-icon" aria-hidden="true">K</span>
             <span className="brand-text-wrap">
@@ -332,6 +448,16 @@ export default function App() {
 
               <button
                 type="button"
+                className="icon-btn"
+                onClick={handleToggleWicketAlerts}
+                aria-label={wicketAlerts ? "Disable wicket notifications" : "Enable wicket notifications"}
+                title={wicketAlerts ? "Wicket alerts on" : "Wicket alerts off"}
+              >
+                {wicketAlerts ? <Bell size={16} /> : <BellOff size={16} />}
+              </button>
+
+              <button
+                type="button"
                 className="icon-btn mobile-brand"
                 onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
                 aria-label={theme === "light" ? "Switch to soft dark mode" : "Switch to light mode"}
@@ -342,9 +468,18 @@ export default function App() {
               {user ? (
                 <>
                   <span className="user-pill hide-xs" title={`${user.name} (${user.role})`}>
-                    <span className="avatar-circle sm" aria-hidden="true">
-                      {getInitials(user.name)}
-                    </span>
+                    {user.avatarUrl ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt={user.name}
+                        className="avatar-img sm"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <span className="avatar-circle sm" aria-hidden="true">
+                        {getInitials(user.name)}
+                      </span>
+                    )}
                     <span>{firstName}</span>
                   </span>
                   <button
@@ -361,7 +496,7 @@ export default function App() {
                 <button
                   type="button"
                   className="btn-brand"
-                  onClick={() => setAuthOpen(true)}
+                  onClick={openLoginPage}
                 >
                   <UserIcon size={15} />
                   <span>Sign in</span>
@@ -386,6 +521,23 @@ export default function App() {
               </button>
             ))}
           </div>
+
+          {offlineMode && (
+            <div className="alert alert-amber alert-split" role="status">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <WifiOff size={16} style={{ flexShrink: 0 }} />
+                Offline mode: showing cached scorecard &amp; deliveries.
+              </span>
+              <button
+                type="button"
+                className="btn-retry"
+                onClick={() => loadInitialData(matchId)}
+              >
+                <RefreshCw size={14} />
+                Reconnect
+              </button>
+            </div>
+          )}
 
           {error && (
             <div className="alert alert-error alert-split" role="alert">
@@ -414,7 +566,7 @@ export default function App() {
               user={user}
               onNavigate={handleNavigate}
               onQuickAsk={handleQuickAsk}
-              onOpenAuth={() => setAuthOpen(true)}
+              onOpenAuth={openLoginPage}
             />
           ) : (
             <>
@@ -428,7 +580,12 @@ export default function App() {
               <div className="workspace-grid">
                 <div className="workspace-main">
                   {activeView === "centre" && (
-                    <LiveFeedTab balls={balls} loading={loading} summary={summary} />
+                    <LiveFeedTab
+                      balls={balls}
+                      loading={loading}
+                      summary={summary}
+                      inningsSummary={inningsSummary}
+                    />
                   )}
                   {activeView === "scorecard" && (
                     <ScorecardView match={activeMatch} summary={summary} />
@@ -437,7 +594,7 @@ export default function App() {
                     <PredictTab
                       match={activeMatch}
                       user={user}
-                      onOpenAuth={() => setAuthOpen(true)}
+                      onOpenAuth={openLoginPage}
                     />
                   )}
                   {activeView === "board" && (
@@ -461,7 +618,7 @@ export default function App() {
                       messages={chatMessages}
                       loading={loading}
                       user={user}
-                      onOpenAuth={() => setAuthOpen(true)}
+                      onOpenAuth={openLoginPage}
                     />
                   )}
                 </div>
@@ -473,7 +630,7 @@ export default function App() {
                   chatMessages={chatMessages}
                   leaderboard={leaderboard}
                   onNavigate={handleNavigate}
-                  onOpenAuth={() => setAuthOpen(true)}
+                  onOpenAuth={openLoginPage}
                 />
               </div>
             </>
@@ -496,13 +653,6 @@ export default function App() {
           </button>
         ))}
       </nav>
-
-      {authOpen && (
-        <AuthModal
-          onClose={() => setAuthOpen(false)}
-          onSuccess={(loggedInUser) => setUser(loggedInUser)}
-        />
-      )}
     </div>
   );
 }

@@ -62,47 +62,74 @@ export default function MatchHeroBanner({
         </span>
       </div>
 
-      {/* Horizontal Team Face-Off */}
+      {/* Horizontal Team Face-Off (teamA always left, teamB always right to match hero artwork) */}
       <div className="hero-sb-faceoff">
-        <div className="faceoff-side">
-          <TeamCrest
-            code={match.battingTeam}
-            variant={match.battingTeam === match.teamA ? "primary" : "secondary"}
-            size={48}
-          />
-          <div>
-            <p className="faceoff-team-name">{match.battingTeam} • BATTING</p>
-            <p className="faceoff-score tabular">
-              {active.runs}/{active.wickets}
-              <span className="faceoff-overs">{active.overs} ov</span>
-            </p>
-          </div>
-        </div>
+        {(() => {
+          const leftTeam = match.teamA;
+          const rightTeam = match.teamB;
+          const leftBatting = match.battingTeam === leftTeam;
+          const rightBatting = match.battingTeam === rightTeam;
 
-        <span className="faceoff-vs">VS</span>
+          return (
+            <>
+              <div className="faceoff-side">
+                <TeamCrest code={leftTeam} variant="primary" size={48} />
+                <div>
+                  <p className="faceoff-team-name">
+                    {leftTeam} • {leftBatting ? "BATTING" : isInn2 ? "1ST INN" : "BOWLING"}
+                  </p>
+                  <p
+                    className="faceoff-score tabular"
+                    style={{ opacity: leftBatting || isInn2 ? 1 : 0.45 }}
+                  >
+                    {leftBatting ? (
+                      <>
+                        {active.runs}/{active.wickets}
+                        <span className="faceoff-overs">{active.overs} ov</span>
+                      </>
+                    ) : isInn2 ? (
+                      <>
+                        {inn1.runs}/{inn1.wickets}
+                        <span className="faceoff-overs">{inn1.overs} ov</span>
+                      </>
+                    ) : (
+                      <span style={{ fontSize: "1rem", fontWeight: 700 }}>Yet to bat</span>
+                    )}
+                  </p>
+                </div>
+              </div>
 
-        <div className="faceoff-side right">
-          <TeamCrest
-            code={match.bowlingTeam}
-            variant={match.bowlingTeam === match.teamA ? "primary" : "secondary"}
-            size={48}
-          />
-          <div>
-            <p className="faceoff-team-name">
-              {match.bowlingTeam} • {isInn2 ? "1ST INN" : "BOWLING"}
-            </p>
-            <p className="faceoff-score tabular" style={{ opacity: isInn2 || inn2.balls.length > 0 ? 1 : 0.45 }}>
-              {isInn2 ? (
-                <>
-                  {inn1.runs}/{inn1.wickets}
-                  <span className="faceoff-overs">{inn1.overs} ov</span>
-                </>
-              ) : (
-                <span style={{ fontSize: "1rem", fontWeight: 700 }}>Yet to bat</span>
-              )}
-            </p>
-          </div>
-        </div>
+              <span className="faceoff-vs">VS</span>
+
+              <div className="faceoff-side right">
+                <TeamCrest code={rightTeam} variant="secondary" size={48} />
+                <div>
+                  <p className="faceoff-team-name">
+                    {rightTeam} • {rightBatting ? "BATTING" : isInn2 ? "1ST INN" : "BOWLING"}
+                  </p>
+                  <p
+                    className="faceoff-score tabular"
+                    style={{ opacity: rightBatting || isInn2 ? 1 : 0.45 }}
+                  >
+                    {rightBatting ? (
+                      <>
+                        {active.runs}/{active.wickets}
+                        <span className="faceoff-overs">{active.overs} ov</span>
+                      </>
+                    ) : isInn2 ? (
+                      <>
+                        {inn1.runs}/{inn1.wickets}
+                        <span className="faceoff-overs">{inn1.overs} ov</span>
+                      </>
+                    ) : (
+                      <span style={{ fontSize: "1rem", fontWeight: 700 }}>Yet to bat</span>
+                    )}
+                  </p>
+                </div>
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       <div className="hero-stat-chips">

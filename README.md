@@ -1,79 +1,92 @@
 # Krikbuzz Live
 
-A real-time, mobile-first live cricket match centre implementing **M1–M7** from the BRD with **zero paid subscriptions, zero Docker, and zero Redis**.
+A real-time, mobile-first live cricket match centre with WebSocket replay, over-by-over predictions, moderated fan chat, grounded AI commentary/Q&A, and zero-cost PWA/voice/notification features.
 
 ## Tech Stack
-- **Frontend (`client/`):** React + Vite + responsive CSS (mobile bottom tabs / desktop tabs, `aria-live` scoreboard, auto-reconnect WebSocket hook).
+- **Frontend (`client/`):** React + Vite + responsive mobile-first CSS, PWA Service Worker (`sw.js`) for offline scorecard caching, Browser Notification API for wicket alerts, and Web Speech API for voice "Ask the match".
 - **Backend (`server/`):** Node.js + Express + native WebSockets (`ws`) + MongoDB (`mongoose`).
-- **AI / Moderation:** Local grounded commentary, grounded MongoDB-backed Q&A with strict refusal guard, and normalized chat moderation (`HTTP 422`) — zero paid API keys required.
+- **AI / Moderation:** Grounded local engine by default (`LLM_PROVIDER=local`, zero paid APIs required) with optional free-tier support for Gemini, Groq, or OpenRouter.
 
 ## Environment Setup
-All credentials, ports, URLs, and limits live strictly in `.env`:
-- Backend: [`server/.env`](server/.env) (copy from [`server/.env.example`](server/.env.example))
-- Frontend: [`client/.env`](client/.env) (copy from [`client/.env.example`](client/.env.example))
+All credentials, ports, URLs, and limits live in `.env`:
+- Backend: copy [`server/.env.example`](server/.env.example) → `server/.env` and set `MONGO_URI`, `JWT_SECRET`, and `ADMIN_PASSWORD`.
+- Frontend: copy [`client/.env.example`](client/.env.example) → `client/.env`.
 
-### Start / Stop the Looping `demo` Ball Simulator
-Inside `server/.env`:
+### Always-Live `demo` Simulator
+In `server/.env`:
 ```env
-# Pause automatic balls while developing/testing
-AUTO_SIMULATE_DEMO=false
-
-# Turn on the always-live looping demo match (every 3s)
 AUTO_SIMULATE_DEMO=true
+DEMO_MATCH_ID=demo
+DEMO_BALL_INTERVAL_MS=3000
 ```
-Save and restart the backend to apply. Admin `POST /api/matches/:id/simulate` works anytime regardless of this setting.
+Admin `POST /api/matches/:id/simulate` also works anytime regardless of `AUTO_SIMULATE_DEMO`.
 
 ## Run Locally
 
 ### 1. Backend (port `5000`)
-```powershell
-cd "d:\Acciojob assessment\server"
+```bash
+cd server
 npm install
 npm run dev
 ```
 
 ### 2. Frontend (port `5173`)
-```powershell
-cd "d:\Acciojob assessment\client"
+```bash
+cd client
 npm install
 npm run dev
 ```
 Open `http://localhost:5173`.
 
+## Test Logins
+- **Fan account:** Sign up directly via `POST /api/auth/signup` or the UI **Sign in → Create account** modal (all signups default to `role: "fan"`).
+- **Admin account:** Seeded automatically on server startup from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `server/.env` (default email in `.env.example`: `admin@example.com`).
+
+## Feature Status
+
+| Area | Status | Notes |
+|---|---|---|
+| M1 Auth & Roles (`fan` / `admin`) | Completed | JWT Bearer auth, server-side role middleware |
+| M2 Live Feed & `demo` Simulator | Completed | Atomic `seq`, legal-ball overs & CRR, 3s looping simulator |
+| M3 Realtime WS & Reconnect Replay | Completed | `/ws?matchId=<id>&since=<seq>` gap-free replay + backoff |
+| M4 Predictions & Leaderboard | Completed | Locked on over start, 1 per fan/over, 10/3/0 scoring |
+| M5 Fan Chat, Rate Limit & Moderation | Completed | 5 msgs/10s (`429`), abuse blocked (`422`) |
+| M6 AI Commentary & Ask the Match | Completed | Non-blocking 1-line commentary, grounded Q&A + refusals |
+| M7 Product Quality & A11y | Completed | Mobile-first UI, skeletons, empty/error states, `aria-live` |
+| G1 Multi-instance Redis Pub/Sub | Not enabled | Single-node in-memory rooms (documented in `ARCHITECTURE.md`) |
+| G2 AI Innings Summary (3 highlights) | Completed | Broadcasts 3 grounded highlights on innings end |
+| Bonus: Wicket Alerts | Completed | Browser Notification API toggle in header |
+| Bonus: Offline PWA Scorecard | Completed | `manifest.webmanifest`, `sw.js`, `localStorage` fallback |
+| Bonus: Voice "Ask the Match" | Completed | Web Speech API mic input + optional spoken reply |
+
 ## API & WebSocket Contract
 - `GET /api/health` → `{ "status": "ok" }`
-- `POST /api/auth/signup` `{ email, password, name }` → `{ token, user }` (`role: "fan"`)
+- `POST /api/auth/signup` `{ email, password, name }` → `{ token, user }`
 - `POST /api/auth/login` `{ email, password }` → `{ token, user }`
-- `GET /api/auth/me` (Bearer token) → `{ user }`
 - `GET /api/matches` → `{ matches: [...] }`
 - `GET /api/matches/:id/balls?since=<seq>` → `{ balls: [...] }`
 - `WS /ws?matchId=<id>&since=<seq>` → JSON `{ "type": "ball", "seq": <int>, ... }`
-- `POST /api/matches/:id/predictions` (Bearer) `{ innings, over, bucket }` (`0-5` | `6-10` | `11+`)
+- `POST /api/matches/:id/predictions` `{ innings, over, bucket }` (`0-5` | `6-10` | `11+`)
 - `GET /api/matches/:id/leaderboard` → `{ leaderboard: [...] }`
-- `POST /api/matches/:id/chat` (Bearer) `{ text }` (max 5/10s → `429`, abuse → `422`)
-- `POST /api/matches/:id/ask` `{ question }` → `{ answer: "..." }`
+- `POST /api/matches/:id/chat` `{ text }` (5/10s → `429`, abuse → `422`)
+- `POST /api/matches/:id/ask` `{ question }` → `{ "answer": "..." }`
 - `POST /api/matches/:id/simulate` (Admin Bearer only) → `{ ball, match }`
 
 ## Tests
-```powershell
-# Unit tests (scorecard math, bucket scoring, moderation, rate limiter, commentary)
-cd "d:\Acciojob assessment\server"
+```bash
+cd server
+# 1. Unit tests (scorecard math, buckets, moderation, rate limiter, commentary, innings summary)
 npm test
 
-# 50-client <1s WebSocket fan-out + reconnect replay test (with server running)
+# 2. Full API contract test (with server running)
 $env:ADMIN_EMAIL="admin@example.com"
 $env:ADMIN_PASSWORD="your-admin-password"
+npm run test:contract
+
+# 3. 50-client <1s WebSocket fan-out + reconnect replay test (with server running)
 npm run test:ws
 ```
 
-## Walkthrough Notes
-1. **How a reconnecting fan gets missed balls without gaps or duplicates:**
-   - Every delivery gets an atomic, strictly increasing `seq` via MongoDB `counters` (`$inc`).
-   - On `/ws?matchId=<id>&since=<lastSeq>`, the server registers the socket in the match room with `replaying = true` **before** querying MongoDB, replays all balls with `seq > since` in ascending order, tracks `lastSentSeq`, then drains any live balls buffered during the query skipping duplicates (`seq <= lastSentSeq`).
-2. **How AI is prevented from inventing stats:**
-   - Commentary (`buildGroundedCommentary`) formats strictly from the single delivery object and runs asynchronously (`setImmediate`) so it never blocks the live feed.
-   - "Ask the match" (`answerMatchQuestion`) computes every number directly from stored MongoDB `balls` records for the active `(matchId, cycle)` and explicitly refuses unsupported/future/external questions.
-3. **What breaks first at 100,000 fans:**
-   - Single-node WebSocket memory, OS file-descriptor limits, and single-threaded JSON fan-out loop (fixed by multiple WS server instances behind a load balancer + Redis pub/sub).
-   - Reconnect replay bursts hitting MongoDB primary directly (fixed by an in-memory ring buffer of recent balls + MongoDB read replicas).
-   - In-memory rate limiter / room state won't share across nodes (fixed by moving rate limits & pub/sub to Redis).
+## AI Usage Log
+- **Runtime AI (in-app):** Grounded deterministic commentary, innings summary, chat moderation, and MongoDB-backed Q&A with optional free-tier Gemini/Groq/OpenRouter phrasing.
+- **Development AI:** Used AI coding assistance for scaffolding, refactoring, test generation, and documentation review; all logic, schemas, and edge cases were verified with unit tests and builds.

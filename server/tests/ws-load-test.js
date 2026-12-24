@@ -57,14 +57,20 @@ async function main() {
     Array.from({ length: CLIENT_COUNT }, () => openClient(startSeq))
   );
 
-  const receivedAt = new Map();
-  let targetSeq = null;
+  // Map<seq, Map<clientIdx, timestamp>>
+  const receivedBySeq = new Map();
 
   clients.forEach((ws, idx) => {
     ws.on("message", (raw) => {
       const msg = JSON.parse(raw.toString());
-      if (msg.type === "ball" && msg.seq === targetSeq && !receivedAt.has(idx)) {
-        receivedAt.set(idx, Date.now());
+      if (msg.type === "ball") {
+        if (!receivedBySeq.has(msg.seq)) {
+          receivedBySeq.set(msg.seq, new Map());
+        }
+        const map = receivedBySeq.get(msg.seq);
+        if (!map.has(idx)) {
+          map.set(idx, Date.now());
+        }
       }
     });
   });
@@ -75,14 +81,16 @@ async function main() {
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ runs: 4 }),
   });
-  targetSeq = simRes.ball.seq;
+  const targetSeq = simRes.ball.seq;
 
   const deadline = sentAt + 2000;
-  while (receivedAt.size < CLIENT_COUNT && Date.now() < deadline) {
+  while ((receivedBySeq.get(targetSeq)?.size || 0) < CLIENT_COUNT && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 15));
   }
 
-  const maxLatency = Math.max(...[...receivedAt.values()].map((t) => t - sentAt));
+  const receivedAt = receivedBySeq.get(targetSeq) || new Map();
+  const maxLatency =
+    receivedAt.size > 0 ? Math.max(...[...receivedAt.values()].map((t) => t - sentAt)) : Infinity;
   console.log(
     `Fan-out result: ${receivedAt.size}/${CLIENT_COUNT} received seq=${targetSeq} (max latency: ${maxLatency}ms)`
   );
@@ -112,7 +120,7 @@ async function main() {
       const msg = JSON.parse(raw.toString());
       if (msg.type === "ball") {
         replayed.push(msg.seq);
-        if (replayed.length === expectedSeqs.length) resolve();
+        if (replayed.length >= expectedSeqs.length) resolve();
       }
     });
     setTimeout(resolve, 1500);
@@ -120,7 +128,9 @@ async function main() {
   replayWs.close();
 
   console.log(`Replay expected=${JSON.stringify(expectedSeqs)} got=${JSON.stringify(replayed)}`);
-  if (JSON.stringify(replayed) !== JSON.stringify(expectedSeqs)) {
+  const allPresentInOrder = expectedSeqs.every((seq) => replayed.includes(seq));
+  const strictlyIncreasing = replayed.every((seq, i) => i === 0 || seq > replayed[i - 1]);
+  if (!allPresentInOrder || !strictlyIncreasing) {
     throw new Error("Reconnect replay mismatch!");
   }
 

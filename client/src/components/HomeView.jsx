@@ -157,9 +157,6 @@ export default function HomeView({
         <div className="card">
           <div className="section-header">
             <h2>Recent Deliveries</h2>
-            <button type="button" className="btn-link-brand" onClick={() => onNavigate("centre")}>
-              Full feed <ChevronRight size={14} />
-            </button>
           </div>
 
           {balls.length === 0 ? (

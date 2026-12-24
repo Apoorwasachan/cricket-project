@@ -1,7 +1,7 @@
 import { env } from "../config/env.js";
 import { Ball, Counter, Match } from "../models/index.js";
 import { AppError } from "../utils/appError.js";
-import { scheduleBallCommentary } from "./aiService.js";
+import { scheduleBallCommentary, scheduleInningsSummary } from "./aiService.js";
 import { scoreCompletedOver } from "./predictionService.js";
 import { formatBall, formatMatchWithScoreboard } from "./scorecardService.js";
 import { broadcastBall, broadcastMatch } from "./wsHub.js";
@@ -165,6 +165,8 @@ export async function recordBall(matchId, delivery) {
 
     const currentCycle = match.cycle;
     const currentInnings = match.currentInnings;
+    const prevBattingTeam = match.battingTeam;
+    const prevBowlingTeam = match.bowlingTeam;
 
     // 4. Advance match state (transition innings or loop demo forever)
     const maxBalls = match.oversLimit * 6;
@@ -205,6 +207,11 @@ export async function recordBall(matchId, delivery) {
     broadcastBall(formattedBall);
     if (inningsEnded) {
       broadcastMatch(matchId, formattedMatch);
+      scheduleInningsSummary(matchId, currentCycle, currentInnings, {
+        title: match.title,
+        battingTeam: prevBattingTeam,
+        bowlingTeam: prevBowlingTeam,
+      });
     }
 
     // M6(a): Generate 1-line AI commentary asynchronously (non-blocking)

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loginUser, signupUser } from "../services/authService.js";
+import { loginUser, loginWithGoogle, signupUser } from "../services/authService.js";
 
 const signupSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(80, "Name is too long"),
@@ -10,6 +10,10 @@ const signupSchema = z.object({
 const loginSchema = z.object({
   email: z.string().trim().email("Please provide a valid email address"),
   password: z.string().min(1, "Password is required"),
+});
+
+const googleSchema = z.object({
+  credential: z.string().min(10, "Google credential is required"),
 });
 
 /**
@@ -53,6 +57,23 @@ export async function login(req, res, next) {
     }
 
     const result = await loginUser(parsed.data);
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/auth/google
+ */
+export async function googleAuth(req, res, next) {
+  try {
+    const parsed = googleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return handleValidationError(res, parsed);
+    }
+
+    const result = await loginWithGoogle(parsed.data.credential);
     return res.status(200).json(result);
   } catch (err) {
     return next(err);
