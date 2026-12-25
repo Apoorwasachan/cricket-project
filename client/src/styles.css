@@ -1457,8 +1457,9 @@ input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px v
   .hide-xs { display: none; }
   .app-body { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
   .page-wrap { padding: 12px 12px 24px; gap: 12px; }
-  .content-header-inner { padding: 8px 12px; gap: 6px; }
-  .header-left, .header-actions { gap: 6px; }
+  .content-header-inner { padding: 8px 12px; gap: 8px; }
+  .header-left { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .header-actions { gap: 6px; }
   .live-pill { padding: 3px 8px; font-size: 0.66rem; }
   .hero-scoreboard { padding: 14px; gap: 12px; }
   .card { padding: 14px; }
